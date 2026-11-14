@@ -270,6 +270,10 @@ func test_format_number() -> void:
 	assert_eq(Dispatcher.format_number(-0.0), "0")
 	assert_eq(Dispatcher.format_number(1234567.0), "1234567")
 	assert_eq(Dispatcher.format_number(0.1 + 0.2), "0.30000000000000004")
+	assert_eq(Dispatcher.format_number(10.0), "10")
+	assert_eq(Dispatcher.format_number(100.0), "100")
+	assert_eq(Dispatcher.format_number(0.001), "0.001")
+	assert_eq(Dispatcher.format_number(-10.0), "-10")
 
 
 # ---------------------------------------------------------------------------
