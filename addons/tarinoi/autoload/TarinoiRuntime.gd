@@ -888,7 +888,10 @@ func _eval_card_functions(card: Dictionary, card_id: String) -> void:
 		if not value is String:
 			continue
 		var expr := value as String
-		if (is_line and prop_name == "line") or not _dispatcher.is_call_expression(expr):
+		if is_line and prop_name == "line":
+			continue
+		# An unfilled template ($) counts, so that it is reported rather than ignored.
+		if not _dispatcher.is_call_expression(expr) and not (expr.begins_with("Fn.") and "$" in expr):
 			continue
 		calls.append({"name": prop_name, "expr": expr, "order": order.get(prop_name, 999999)})
 

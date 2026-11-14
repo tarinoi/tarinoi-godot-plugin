@@ -1280,3 +1280,16 @@ func test_entities_templates_and_declarations_feed_expressions() -> void:
 	assert_eq(_runtime.eval_expression("Ent.character.npcs.ferryman.payload.data.rank * 2"), 6.0)
 	assert_eq(_runtime.eval_expression("Ent.character.npcs.ferryman.payload.data.faction"), "The Guild")
 	assert_eq(_runtime.eval_expression("Var.v.gold + 1"), 1.0, "an unset number reads as 0")
+
+
+func test_an_unfilled_template_in_a_function_is_reported_not_ignored() -> void:
+	_configure()
+	var spy := _bind_spy()
+	var card := _to(_line("Hi"), ["flow:end"])
+	card["data"]["call"] = "Fn.g.Effect($placeholder)"
+	_fake.add("c1", card)
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(spy.calls, [])
+	assert_push_warning_count(1, "the unfilled template is reported")
