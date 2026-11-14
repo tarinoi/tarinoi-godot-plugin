@@ -34,7 +34,7 @@ static func _decl(fn_name: String, arg_names: Array, returns: String = "void") -
 	return {"name": fn_name, "args": args, "returns": returns, "effect": ""}
 
 
-## The thirteen declarations, as codegen loads them from a synced project.
+## The thirty declarations, as codegen loads them from a synced project.
 static func _core_decls() -> Array:
 	var decls: Array = []
 	for fn_name: String in TarinoiCoreFunctionsScaffold.FUNCTIONS:
@@ -101,7 +101,7 @@ func test_render_declares_the_global_class_over_the_generated_base() -> void:
 
 func test_render_covers_every_core_function_in_author_order() -> void:
 	var rendered := TarinoiCoreFunctionsScaffold.render(_core_decls(), "test")
-	assert_eq((rendered["unknown"] as Array).size(), 0, "all thirteen are known")
+	assert_eq((rendered["unknown"] as Array).size(), 0, "all thirty are known")
 	var out: String = rendered["source"]
 	var last := -1
 	for fn_name: String in TarinoiCoreFunctionsScaffold.ORDER:
@@ -137,7 +137,7 @@ func test_parse_methods_from_content_counts_top_level_funcs() -> void:
 	var methods := TarinoiCodegen.parse_methods_from_content(out)
 	assert_eq(methods.get("SetFlag"), 1)
 	assert_eq(methods.get("NumberAtLeast"), 2)
-	assert_eq(methods.size(), 13 + 4, "thirteen functions plus the four helpers")
+	assert_eq(methods.size(), 30 + 5, "thirty functions plus the five instance helpers")
 
 
 # ---------------------------------------------------------------------------
@@ -252,6 +252,108 @@ func test_string_equals_over_a_mix_of_sources() -> void:
 func test_mismatched_operand_types_log_rather_than_coerce() -> void:
 	# "rejects mismatched operand types rather than coercing": "1" is not 1.
 	assert_false(_core.NumberEquals("1", 1))
+	assert_push_error_count(1)
+
+
+# ---------------------------------------------------------------------------
+# Core functions 0.2.0 — numbers, chance, conversions, visits
+# ---------------------------------------------------------------------------
+
+class FakeVisits:
+	var counts: Dictionary = {}
+	var context_id: String = ""
+
+	func get_visit_count(card_id: String) -> int:
+		return counts.get(card_id, 0)
+
+	func get_context_card_id() -> String:
+		return context_id
+
+
+func test_set_flag_to_a_computed_value() -> void:
+	_core.SetFlagTo(_ref("met"), true)
+	assert_eq(_vars.values["met"], true)
+	_core.SetFlagTo(_ref("met"), false)
+	assert_eq(_vars.values["met"], false)
+
+
+func test_min_max_clamp_abs() -> void:
+	_vars.values["hp"] = 12.0
+	assert_eq(_core.Min(_ref("hp"), 10), 10.0)
+	assert_eq(_core.Max(_ref("hp"), 15), 15.0)
+	assert_eq(_core.Clamp(_ref("hp"), 0, 10), 10.0)
+	assert_eq(_core.Clamp(-3, 0, 10), 0.0)
+	assert_eq(_core.Abs(-2.5), 2.5)
+
+
+func test_rounds_halves_away_from_zero_whatever_the_binary_representation() -> void:
+	var rounded: Array = [2.5, -2.5, 0.5, -0.5, 2.4, -2.6].map(func(n: float) -> float: return _core.Round(n))
+	assert_eq(rounded, [3.0, -3.0, 1.0, -1.0, 2.0, -3.0])
+	assert_eq(_core.RoundToPlaces(2.345, 2), 2.35)
+	assert_eq(_core.RoundToPlaces(1.005, 2), 1.01)
+	assert_eq(_core.RoundToPlaces(-1.005, 2), -1.01)
+	assert_eq(_core.RoundToPlaces(7, 0), 7.0)
+	assert_eq(Dispatcher.format_number(_core.Round(-0.4)), "0", "no negative zero")
+
+
+func test_round_to_places_needs_whole_non_negative_places() -> void:
+	assert_eq(_core.RoundToPlaces(1, 1.5), 0.0)
+	assert_eq(_core.RoundToPlaces(1, -1), 0.0)
+	assert_push_error_count(2)
+
+
+func test_floor_ceiling_truncate() -> void:
+	assert_eq([_core.Floor(-2.3), _core.Ceiling(-2.7), _core.Truncate(-2.7), _core.Truncate(2.7)], [-3.0, -2.0, -2.0, 2.0])
+	assert_eq(Dispatcher.format_number(_core.Truncate(-0.5)), "0", "no negative zero")
+
+
+func test_number_text_conversions() -> void:
+	assert_eq(_core.NumberToString(4), "4")
+	assert_eq(_core.NumberToString(4.5), "4.5")
+	assert_eq(_core.StringToNumber(" 4.5 "), 4.5)
+	assert_eq(_core.StringToNumber("-1e3"), -1000.0)
+	assert_eq(_core.StringToNumber(".5"), 0.5)
+	for text: String in ["", "abc", "4,5", "1.2.3", "0x10", "inf"]:
+		assert_eq(_core.StringToNumber(text), 0.0, text)
+	assert_push_error_count(6)
+
+
+func test_random_integer_is_inclusive_and_whole() -> void:
+	seed(1)
+	var seen: Dictionary = {}
+	for i in 200:
+		var roll: float = _core.RandomInteger(1, 6)
+		assert_true(roll >= 1.0 and roll <= 6.0 and roll == floorf(roll), "roll %s" % roll)
+		seen[roll] = true
+	assert_eq(seen.size(), 6, "every face comes up")
+	for i in 50:
+		var r: float = _core.RandomInteger(3.5, 1.5)
+		assert_true(r == 2.0 or r == 3.0, "bounds in either order, rounded inwards: %s" % r)
+
+
+func test_random_integer_with_no_whole_number_between_is_an_error() -> void:
+	assert_eq(_core.RandomInteger(1.2, 1.8), 0.0)
+	assert_push_error_count(1)
+
+
+func test_random_and_chance() -> void:
+	seed(2)
+	for i in 100:
+		var r: float = _core.Random()
+		assert_true(r >= 0.0 and r < 1.0)
+	assert_false(_core.Chance(0))
+	assert_true(_core.Chance(1))
+
+
+func test_visit_counts_by_id_or_for_the_calling_card() -> void:
+	var visits := FakeVisits.new()
+	visits.counts = {"DwlD3-K_Oe": 1, "ctx": 2}
+	visits.context_id = "ctx"
+	_core.visit_source = visits
+	assert_eq(_core.CardVisitCount({"base_ref": "line"}), 2.0, "Card.CurrentContextCard arrives as the card")
+	assert_true(_core.CardVisited("DwlD3-K_Oe"))
+	assert_false(_core.CardVisited("never"))
+	assert_eq(_core.CardVisitCount(_ref("hp")), 0.0)
 	assert_push_error_count(1)
 
 

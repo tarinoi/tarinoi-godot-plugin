@@ -1076,3 +1076,207 @@ func test_committed_only_ignores_an_archived_buffer_marker() -> void:
 
 	assert_true(_runtime._entities.has("narrator"),
 		"an uncommitted deletion must not affect the committed view")
+
+
+# ---------------------------------------------------------------------------
+# Expressions in play: line values, side effects, context card, visit counts
+# ---------------------------------------------------------------------------
+
+## A variable collection backed by a Dictionary.
+class DictVariables:
+	var values: Dictionary = {}
+
+	func get_variable(variable_name: String) -> Variant:
+		return values.get(variable_name)
+
+	func set_variable(variable_name: String, value: Variant) -> void:
+		values[variable_name] = value
+
+
+## Functions that read and write game state, and see the context card.
+class StateFunctions:
+	var calls: Array = []
+	var _runtime: Node
+
+	func _init(runtime: Node) -> void:
+		_runtime = runtime
+
+	func AddGold(ref: Variant) -> void:
+		calls.append("AddGold")
+		ref.set_value(float(ref.get_value()) + 10.0)
+
+	func Effect() -> int:
+		calls.append("Effect")
+		return 1
+
+	func Shout(s: Variant) -> String:
+		return str(s).to_upper()
+
+	func IsContext(card_id: Variant) -> bool:
+		return _runtime.get_context_card_id() == card_id
+
+
+func _bind_state() -> Array:
+	var vars := DictVariables.new()
+	var fns := StateFunctions.new(_runtime)
+	_runtime.registry.bind_variable_collection("v", vars)
+	_runtime.registry.bind_function_collection("g", fns)
+	_runtime._dispatcher.set_variable_types({"v.gold": "number", "v.name": "string"})
+	_runtime._dispatcher.set_function_effects({"g.Shout": "pure", "g.IsContext": "pure", "g.Effect": "mutation", "g.AddGold": "mutation"})
+	return [vars, fns]
+
+
+func test_a_line_shows_its_values_before_its_own_functions_run() -> void:
+	_configure()
+	var state := _bind_state()
+	(state[0] as DictVariables).values["gold"] = 5
+	var card := _to(_line("You have {{ Var.v.gold }} gold."), ["flow:end"])
+	card["data"]["give"] = "Fn.g.AddGold(Var.v.gold)"
+	_fake.add("c1", card)
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_last_line()["line"], "You have 5 gold.", "the state the player is reacting to")
+	assert_eq(_last_line()["line_raw"], "You have {{ Var.v.gold }} gold.")
+	assert_eq((state[0] as DictVariables).values["gold"], 15.0, "the card's function still ran")
+
+
+func test_calls_in_a_line_are_values_never_side_effects() -> void:
+	_configure()
+	var state := _bind_state()
+	_fake.add("c1", _to(_line("{{ Fn.g.Shout('hey') }} [{{ Fn.g.Effect() }}]"), ["flow:end"]))
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_last_line()["line"], "HEY []")
+	assert_eq((state[1] as StateFunctions).calls, [], "a mutation is not called to show a line")
+	assert_push_error_count(1, "the refused call is reported")
+
+
+func test_choices_are_offered_rendered_and_chosen_as_offered() -> void:
+	_configure()
+	var state := _bind_state()
+	(state[0] as DictVariables).values["gold"] = 5
+	_fake.add("hub", _to(_card("blank"), ["a", "b"]))
+	var a := _to(_geo(_line("Pay {{ Var.v.gold }}", "pc"), 0.0), ["flow:end"])
+	a["data"]["pay"] = "Fn.g.AddGold(Var.v.gold)"
+	_fake.add("a", a)
+	_fake.add("b", _to(_geo(_line("Leave", "pc"), 1.0), ["flow:end"]))
+
+	_runtime.start_dialogue("col1", "hub")
+	assert_eq(_lines_of(_choices()), ["Pay 5", "Leave"])
+	assert_eq(_choices()[0]["line_raw"], "Pay {{ Var.v.gold }}")
+
+	_runtime.select_choice(0)
+	assert_eq(_choices_made[0]["line"], "Pay 5", "the line as the player saw it")
+	assert_eq((state[0] as DictVariables).values["gold"], 15.0)
+
+
+func test_a_candidate_condition_sees_itself_as_the_context_card() -> void:
+	_configure()
+	_bind_state()
+	_fake.add("hub", _to(_card("blank"), ["a", "b"]))
+	_fake.add("a", _to(_geo(_cond(_line("A", "pc"), "Fn.g.IsContext('a')"), 0.0), ["flow:end"]))
+	_fake.add("b", _to(_geo(_cond(_line("B", "pc"), "Fn.g.IsContext('hub')"), 1.0), ["flow:end"]))
+	_fake.add("c", _to(_geo(_line("C", "pc"), 2.0), ["flow:end"]))
+	(_fake.cards["col1/hub"] as Dictionary)["connections"].append("default>>c")
+
+	_runtime.start_dialogue("col1", "hub")
+
+	assert_eq(_lines_of(_choices()), ["A", "C"], "b's condition is evaluated as b, not as the hub")
+
+
+func test_a_condition_that_fails_to_evaluate_fails_closed() -> void:
+	_configure()
+	_bind_state()
+	_fake.add("hub", _to(_card("blank"), ["a", "b", "c"]))
+	_fake.add("a", _to(_geo(_cond(_line("Broken", "pc"), "Var.v.gold >"), 0.0), ["flow:end"]))
+	_fake.add("b", _to(_geo(_cond(_line("Mistyped", "pc"), "Var.v.name + 1 > 0"), 1.0), ["flow:end"]))
+	_fake.add("c", _to(_geo(_line("Fine", "pc"), 2.0), ["flow:end"]))
+	(_fake.cards["col1/c"] as Dictionary)["line_mode"] = "pc"
+	_fake.add("d", _to(_geo(_line("Also fine", "pc"), 3.0), ["flow:end"]))
+	(_fake.cards["col1/hub"] as Dictionary)["connections"].append("default>>d")
+
+	_runtime.start_dialogue("col1", "hub")
+
+	assert_eq(_lines_of(_choices()), ["Fine", "Also fine"], "0.2.0 showed both broken lines")
+	assert_push_error_count(2)
+
+
+func test_visits_count_each_card_the_flow_leaves() -> void:
+	_configure()
+	_fake.add("s", _to(_card("start"), ["b"]))
+	_fake.add("b", _to(_card("blank"), ["l1"]))
+	_fake.add("l1", _to(_line("One"), ["l2"]))
+	_fake.add("l2", _to(_line("Two"), ["flow:end"]))
+
+	_runtime.start_dialogue("col1", "s")
+	assert_eq(_runtime.visit_counts, {"s": 1, "b": 1}, "a line on display has not been left yet")
+	_runtime.advance()
+	assert_eq(_runtime.get_visit_count("l1"), 1)
+	assert_eq(_runtime.get_visit_count("l2"), 0)
+	_runtime.advance()
+	assert_eq(_runtime.get_visit_count("l2"), 1)
+
+	_runtime.start_dialogue("col1", "s")
+	assert_eq(_runtime.get_visit_count("s"), 2, "counts last across dialogues")
+
+
+func test_visit_counts_drive_card_visited_through_the_core_functions() -> void:
+	_configure()
+	var core := _load_core_scaffold()
+	core.visit_source = _runtime
+	_runtime.registry.bind_function_collection("tarinoi", core)
+	_fake.add("hub", _to(_card("blank"), ["first", "again"]))
+	_fake.add("first", _to(_geo(_cond(_line("First time", "npc"), "!Fn.tarinoi.CardVisited(Card.hub)"), 0.0), ["hub"]))
+	_fake.add("again", _to(_geo(_line("Visit {{ Fn.tarinoi.CardVisitCount(Card.hub) + 1 }}"), 1.0), ["flow:end"]))
+	_runtime._dispatcher.set_function_effects({"tarinoi.CardVisited": "pure", "tarinoi.CardVisitCount": "pure"})
+
+	_runtime.start_dialogue("col1", "hub")
+	assert_eq(_last_line()["line"], "First time")
+	_runtime.advance()
+	assert_eq(_last_line()["line"], "Visit 2")
+
+
+## The core functions scaffold, rendered and loaded as a script.
+func _load_core_scaffold() -> Object:
+	var dir := "user://test_runtime_core/"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	var decls: Array = []
+	for fn_name: String in TarinoiCoreFunctionsScaffold.FUNCTIONS:
+		var args: Array = []
+		for a: String in TarinoiCoreFunctionsScaffold.FUNCTIONS[fn_name]["args"]:
+			args.append({"arg_name": a})
+		decls.append({"name": fn_name, "args": args, "returns": "", "effect": ""})
+	var base := TarinoiCodegen.new()._gen_functions({"tarinoi": decls}, "").replace("class_name TarinoiFunctions\n", "")
+	var f := FileAccess.open(dir + "base.gd", FileAccess.WRITE)
+	f.store_string(base)
+	f.close()
+	var src: String = TarinoiCoreFunctionsScaffold.render(decls, "test", {
+		"base": '"%s".TarinoiTarinoiFunctions' % (dir + "base.gd"), "class_name": ""})["source"]
+	f = FileAccess.open(dir + "core.gd", FileAccess.WRITE)
+	f.store_string(src)
+	f.close()
+	return (load(dir + "core.gd") as GDScript).new()
+
+
+func test_entities_templates_and_declarations_feed_expressions() -> void:
+	_seed_document("collection-manifest", "npcs", {"collection_type": "entity-collection",
+		"template_opts": {"template_ref": "character"}}, MAIN_LAYER, "npc-col", "root")
+	_seed_document("entity-template", "character", {"props": [
+		{"name": "rank", "data_type": "number"},
+		{"name": "faction", "data_type": "string", "sub_type": "list-reference", "ref_data_type": "string"},
+	]}, MAIN_LAYER, "", "tarinoi:entity-templates")
+	_seed_document("entity", "ferryman", {"label": "The Ferryman",
+		"data": {"rank": 3, "faction": "Ls.lists.factions.guild"}}, MAIN_LAYER, "", "npc-col")
+	_seed_document("collection-manifest", "lists", {"collection_type": "list-collection"}, MAIN_LAYER, "list-col", "root")
+	_seed_document("list-spec", "factions", {"list_options": [{"key": "guild", "option_value": "The Guild"}]},
+		MAIN_LAYER, "", "list-col")
+	_seed_document("collection-manifest", "v", {"collection_type": "variable-collection"}, MAIN_LAYER, "var-col", "root")
+	_seed_document("variable-declaration", "gold", {"data_type": "number"}, MAIN_LAYER, "", "var-col")
+	_configure()
+	_runtime.registry.bind_variable_collection("v", DictVariables.new())
+
+	assert_eq(_runtime.eval_expression("Ent.character.npcs.ferryman.payload.data.rank * 2"), 6.0)
+	assert_eq(_runtime.eval_expression("Ent.character.npcs.ferryman.payload.data.faction"), "The Guild")
+	assert_eq(_runtime.eval_expression("Var.v.gold + 1"), 1.0, "an unset number reads as 0")

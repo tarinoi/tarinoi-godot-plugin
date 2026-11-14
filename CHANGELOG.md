@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - unreleased
+
+Needs Tarinoi with the November 2026 expression changes. Data format stays
+`2.0.0`.
+
+### Added
+- **Values in lines.** `{{ … }}` in a line's text is filled in when the line
+  is shown: variables, list options, entities and entity fields, calls to pure
+  functions, operators, and `||` / `??` fallbacks. `line` in the line data is
+  the rendered text; the text as written is in `line_raw`. A value with a
+  syntax error is shown as written; one that resolves to nothing renders
+  empty; each problem is logged once.
+- **Operators** in conditions, function arguments and line values: `+ - * / %`,
+  `< <= > >=`, `== !=`, `&& || ??`, unary `!` and `-`, with Tarinoi's rules:
+  numbers are floating point, nothing converts between types, division by zero
+  is an error.
+- **Entity fields**: `Ent.template.group.entity.payload.data.rank` and the
+  like, in conditions, arguments and lines. A function receives the field's
+  value. Dictionary entries are named by key; list-reference fields read as the
+  option's value.
+- **Nested calls** as arguments, and `Card.<document id>` for card arguments.
+- **Visit counts**: `TarinoiRuntime.visit_counts` (card id → count) counts each
+  card the flow leaves; save it with the game and assign it back on load.
+  `get_visit_count(card_id)` and `get_context_card_id()` read it.
+- **Core functions 0.2.0**: `SetFlagTo`, `Min`, `Max`, `Clamp`, `Abs`,
+  `Round`, `RoundToPlaces`, `Floor`, `Ceiling`, `Truncate`, `Random`,
+  `RandomInteger`, `Chance`, `NumberToString`, `StringToNumber`, `CardVisited`
+  and `CardVisitCount`. An existing `tarinoi_core_functions.gd` is yours and is
+  not overwritten: Validate Bindings reports it as out of date; delete it and
+  regenerate to get the new set, or merge by hand.
+
+### Changed
+- **Conditions fail closed.** A condition that doesn't parse, fails to
+  evaluate, or isn't true or false is now false (and logged once). 0.2.0
+  treated a condition it couldn't parse as passing.
+- `Card.CurrentContextCard` is the card whose condition, call or line is being
+  evaluated. It used to be the card whose connections were being followed, so a
+  candidate's input condition saw the card before it.
+- Only a `card.data` value that is, as a whole, one `Fn.*` call runs as a side
+  effect. A line that merely contains `Fn.` is text.
+- A reference that doesn't resolve (a missing list option, an unbound
+  collection) now skips the call it is an argument of, instead of passing null.
+- Number literals reach functions as floats.
+
 ## [0.2.0] - 2026-09-28
 
 ### Added

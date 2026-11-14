@@ -61,6 +61,13 @@ var _entities: Dictionary = {}             # entity identifier → payload Dicti
 var _lists: Dictionary = {}                # "col_name/list_id" → Array of option dicts
 var _cache_max_update_key: int = 0         # highest update_key seen; tracks cache freshness
 
+## How many times the flow has left each card, by document id, for the core
+## functions CardVisited and CardVisitCount. A visit counts when the flow leaves
+## a card, after its function calls have run. Kept for the whole playthrough,
+## across dialogues: save it with the game and assign it back on load.
+var visit_counts: Dictionary = {}          # card document id → int
+var _pending_visits: Array[String] = []    # left during the current step; counted at its stop
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -170,6 +177,7 @@ func _exit_tree() -> void:
 func start_dialogue(collection_id: String, card_id: String) -> void:
 	if not _is_db_open():
 		return
+	_flush_visits()
 	_state = State.IDLE
 	_current_collection_id = collection_id
 	_visited.clear()
@@ -185,6 +193,7 @@ func advance() -> void:
 	if _state != State.NPC_LINE:
 		TarinoiLogger.warn("TarinoiRuntime: advance() called in state %s" % _state_name())
 		return
+	_flush_visits()
 	# System lines (card_id == "__system__") use _pending_nav_target for navigation.
 	if _current_card_data.get("card_id", "") == "__system__":
 		var target := _pending_nav_target
@@ -196,6 +205,7 @@ func advance() -> void:
 	var card_id := _current_card_data["card_id"] as String
 	var col_id := _current_card_data["collection_id"] as String
 	_state = State.IDLE
+	_record_visit(card_id)
 	_follow_connections(card, card_id, col_id)
 
 
@@ -213,8 +223,11 @@ func select_choice(index: int) -> void:
 	_state = State.IDLE
 	_choices = []
 	_session_visited_choices[card_id] = true
+	# The line as the player saw it, before the card's own functions change state.
+	var line_data := _make_line_data(card, card_id, col_id, chosen.get("line"))
 	_eval_card_functions(card, card_id)
-	choice_made.emit(_make_line_data(card, card_id, col_id))
+	_record_visit(card_id)
+	choice_made.emit(line_data)
 	_follow_connections(card, card_id, col_id)
 
 
@@ -308,6 +321,7 @@ func _process_card(card: Dictionary, card_id: String, collection_id: String) -> 
 			TarinoiLogger.warn("TarinoiRuntime: unfilled template in condition '%s' [input_pin card:%s] — treating as true" % [condition, card_id])
 		else:
 			TarinoiLogger.debug("Condition '%s' [input_pin card:%s]" % [condition, card_id])
+			_set_context(card, card_id)
 			var passed := _dispatcher != null and _dispatcher.eval_condition(condition)
 			TarinoiLogger.debug("  condition → %s" % passed)
 			if not passed:
@@ -319,6 +333,7 @@ func _process_card(card: Dictionary, card_id: String, collection_id: String) -> 
 	# PC: on selection) so we don't fire them prematurely for choice candidates.
 	if base_ref != "line":
 		_eval_card_functions(card, card_id)
+		_record_visit(card_id)
 	match base_ref:
 		"start":
 			await _follow_connections(card, card_id, collection_id)
@@ -366,15 +381,20 @@ func _process_line(card: Dictionary, card_id: String, collection_id: String) -> 
 			"collection_id": collection_id,
 			"entity_ref": entity_name,
 			"line_mode": line_mode,
-			"line": card.get("data", {}).get("line", ""),
+			"line": _render_line(card, card_id),
+			"line_raw": _line_raw(card),
 			"data": card.get("data", {}),
 			"card": card,
 			"visited": _session_visited_choices.has(card_id),
 		}]
 		_state = State.PC_CHOICE
 		_visited.clear()
+		_flush_visits()
 		choices_ready.emit(_choices)
 	else:
+		# The line's values are filled in before its own functions run, so the
+		# text reflects the state the player is reacting to.
+		var line_data := _make_line_data(card, card_id, collection_id)
 		_eval_card_functions(card, card_id)
 		# An NPC line counts as seen the moment it is displayed; a PC line only
 		# counts once the player picks it (see select_choice).
@@ -382,7 +402,8 @@ func _process_line(card: Dictionary, card_id: String, collection_id: String) -> 
 		_state = State.NPC_LINE
 		_current_card_data = {"card": card, "card_id": card_id, "collection_id": collection_id}
 		_visited.clear()
-		line_ready.emit(_make_line_data(card, card_id, collection_id))
+		_flush_visits()
+		line_ready.emit(line_data)
 
 
 func _process_blank(card: Dictionary, card_id: String, collection_id: String) -> void:
@@ -393,8 +414,7 @@ func _process_blank(card: Dictionary, card_id: String, collection_id: String) ->
 # Decision tree: named pins + output_selector → auto-route; named pins, no selector → AWAITING_PIN;
 # single default → follow directly; multiple defaults → look-ahead and emit choices_ready.
 func _follow_connections(card: Dictionary, card_id: String, collection_id: String) -> void:
-	if _dispatcher != null:
-		_dispatcher.set_context_card(card)
+	_set_context(card, card_id)
 
 	var connections: Array = _arr(card, "connections")
 	if connections.is_empty():
@@ -446,6 +466,7 @@ func _follow_connections(card: Dictionary, card_id: String, collection_id: Strin
 				_pending_system_lines.clear()
 				_state = State.NPC_LINE
 				_current_card_data = {"card": {}, "card_id": "__system__", "collection_id": collection_id}
+				_flush_visits()
 				line_ready.emit({
 					"card_id": "__system__",
 					"collection_id": collection_id,
@@ -465,6 +486,7 @@ func _follow_connections(card: Dictionary, card_id: String, collection_id: Strin
 		# No output_selector or function not bound — developer tooling fallback.
 		_current_card_data = {"card": card, "card_id": card_id, "collection_id": collection_id}
 		_state = State.AWAITING_PIN
+		_flush_visits()
 		pin_choice_needed.emit(named_pins.keys())
 		return
 
@@ -516,6 +538,7 @@ func _build_choices_from_targets(target_ids: Array, collection_id: String, sourc
 				TarinoiLogger.warn("TarinoiRuntime: unfilled template in condition '%s' [input_pin card:%s] — treating as true" % [cond, cid])
 			else:
 				TarinoiLogger.debug("Condition '%s' [input_pin card:%s]" % [cond, cid])
+				_set_context(ccard, cid)
 				var passed := _dispatcher != null and _dispatcher.eval_condition(cond)
 				TarinoiLogger.debug("  condition → %s" % passed)
 				if not passed:
@@ -525,7 +548,8 @@ func _build_choices_from_targets(target_ids: Array, collection_id: String, sourc
 			"card_id": cid,
 			"collection_id": collection_id,
 			"entity_ref": _str(ccard.get("entity_ref", "")),
-			"line": _str(_dict(ccard, "data").get("line", "")),
+			"line": _render_line(ccard, cid),
+			"line_raw": _line_raw(ccard),
 			"data": _dict(ccard, "data"),
 			"card": ccard,
 			"visited": _session_visited_choices.has(cid),
@@ -589,6 +613,7 @@ func _build_choices_from_targets(target_ids: Array, collection_id: String, sourc
 
 	_state = State.PC_CHOICE
 	_visited.clear()
+	_flush_visits()
 	choices_ready.emit(_choices)
 
 
@@ -776,8 +801,49 @@ func _load_global_cache() -> void:
 				_lists[col_name + "/" + list_id] = options
 			_cache_max_update_key = max(_cache_max_update_key, int(row.get("update_key", 0)))
 
+	# --- Declarations and entities, for expressions ---
+	var var_types: Dictionary = {}
+	var fn_effects: Dictionary = {}
+	var decl_rows := _db.query_rows(
+		"SELECT d.document_type, d.collection_id, d.identifier, d.payload FROM documents d WHERE d.document_type IN ('variable-declaration', 'function-declaration') AND %s" % _db.active_filter()
+	)
+	for row in decl_rows:
+		var p: Variant = JSON.parse_string(row["payload"] as String)
+		var col_name := _str((_collections.get(row["collection_id"] as String, {}) as Dictionary).get("identifier", ""))
+		if not p is Dictionary or col_name.is_empty():
+			continue
+		var key := col_name + "." + _str(row.get("identifier", ""))
+		if row["document_type"] == "variable-declaration":
+			var_types[key] = _str((p as Dictionary).get("data_type", ""))
+		else:
+			fn_effects[key] = _str((p as Dictionary).get("function_effect", ""))
+
+	var templates: Dictionary = {}   # entity template identifier → payload
+	for row in _db.query_rows(
+		"SELECT d.identifier, d.payload FROM documents d WHERE d.document_type = 'entity-template' AND %s" % _db.active_filter()
+	):
+		var p: Variant = JSON.parse_string(row["payload"] as String)
+		if p is Dictionary:
+			templates[_str(row.get("identifier", ""))] = p
+	var entity_index: Dictionary = {}   # "template/group/identifier" → { doc, template }
+	for row in ent_rows:
+		var p: Variant = JSON.parse_string(row["payload"] as String)
+		var col := _collections.get(row["collection_id"] as String, {}) as Dictionary
+		if not p is Dictionary or col.is_empty():
+			continue
+		var opts: Variant = (col.get("payload", {}) as Dictionary).get("template_opts")
+		var template_ref := _str((opts as Dictionary).get("template_ref", "")) if opts is Dictionary else ""
+		var identifier := _str(row.get("identifier", ""))
+		entity_index["%s/%s/%s" % [template_ref, _str(col.get("identifier", "")), identifier]] = {
+			"doc": {"identifier": identifier, "payload": p},
+			"template": templates.get(template_ref, {}),
+		}
+
 	if _dispatcher != null:
 		_dispatcher.set_lists(_lists)
+		_dispatcher.set_variable_types(var_types)
+		_dispatcher.set_function_effects(fn_effects)
+		_dispatcher.set_entities(entity_index)
 
 
 # ---------------------------------------------------------------------------
@@ -794,7 +860,9 @@ func _resolve_entity(entity_name: String) -> Dictionary:
 # Card function evaluation
 # ---------------------------------------------------------------------------
 
-## Evaluates all Fn.* call expressions found in card.data.
+## Evaluates the side-effect expressions in card.data: every value that is, as
+## a whole, one Fn.* call. A line's text is never one, even when its {{ }}
+## values call functions.
 ## card.props provides the evaluation order; any function expression not listed
 ## in props is evaluated last (props may omit newly added fields).
 ## Called when a card is "committed to": on transparent traversal, when an NPC
@@ -805,6 +873,7 @@ func _eval_card_functions(card: Dictionary, card_id: String) -> void:
 	var data: Dictionary = _dict(card, "data")
 	if data.is_empty():
 		return
+	var is_line := _str(card.get("base_ref", "")) == "line"
 
 	# Build a position index from props so we can sort correctly.
 	var order: Dictionary = {}
@@ -819,7 +888,7 @@ func _eval_card_functions(card: Dictionary, card_id: String) -> void:
 		if not value is String:
 			continue
 		var expr := value as String
-		if not expr.begins_with("Fn."):
+		if (is_line and prop_name == "line") or not _dispatcher.is_call_expression(expr):
 			continue
 		calls.append({"name": prop_name, "expr": expr, "order": order.get(prop_name, 999999)})
 
@@ -827,6 +896,7 @@ func _eval_card_functions(card: Dictionary, card_id: String) -> void:
 		return
 
 	calls.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["order"] < b["order"])
+	_set_context(card, card_id)
 
 	for call in calls:
 		var expr: String = call["expr"]
@@ -876,7 +946,10 @@ func _check_loop(card_id: String) -> bool:
 # Helpers
 # ---------------------------------------------------------------------------
 
-func _make_line_data(card: Dictionary, card_id: String, collection_id: String) -> Dictionary:
+## Line data as handed to the UI. "line" is the text with its {{ }} values
+## filled in; "line_raw" is the text as written. Pass `line` when the line was
+## already rendered (a choice, as it was offered).
+func _make_line_data(card: Dictionary, card_id: String, collection_id: String, line: Variant = null) -> Dictionary:
 	var entity_name: String = _str(card.get("entity_ref", ""))
 	var entity := _resolve_entity(entity_name)
 	return {
@@ -885,11 +958,61 @@ func _make_line_data(card: Dictionary, card_id: String, collection_id: String) -
 		"entity_ref": entity_name,
 		"entity_label": entity.get("label", entity_name),
 		"line_mode": card.get("line_mode", "inherit"),
-		"line": card.get("data", {}).get("line", ""),
+		"line": line if line is String else _render_line(card, card_id),
+		"line_raw": _line_raw(card),
 		"base_ref": card.get("base_ref", ""),
 		"template_ref": card.get("template_ref", ""),
 		"data": card.get("data", {}),
 	}
+
+
+## A line card's text as written.
+func _line_raw(card: Dictionary) -> String:
+	return _str(_dict(card, "data").get("line", ""))
+
+
+## A line card's text with its {{ }} values filled in, against the current state.
+func _render_line(card: Dictionary, card_id: String) -> String:
+	var raw := _line_raw(card)
+	if _dispatcher == null or not "{{" in raw:
+		return raw
+	_set_context(card, card_id)
+	return _dispatcher.render_line(raw)
+
+
+## Makes `card` the one Card.CurrentContextCard names while it is evaluated.
+func _set_context(card: Dictionary, card_id: String) -> void:
+	if _dispatcher != null:
+		_dispatcher.set_context_card(card, card_id)
+
+
+## Notes a visit to a card the flow is leaving, after its functions have run.
+## Visits count at the end of the step, once the flow has reached its next stop,
+## as in-app playback counts them: the conditions of the cards a step arrives at
+## see the visits before it, a hub's own successors included.
+func _record_visit(card_id: String) -> void:
+	if card_id.is_empty() or card_id == "__system__":
+		return
+	_pending_visits.append(card_id)
+
+
+## Counts the visits of the step that just reached a stop.
+func _flush_visits() -> void:
+	for card_id: String in _pending_visits:
+		visit_counts[card_id] = int(visit_counts.get(card_id, 0)) + 1
+	_pending_visits.clear()
+
+
+## How many times the flow has left the card. Read by CardVisited and
+## CardVisitCount in the core functions.
+func get_visit_count(card_id: String) -> int:
+	return int(visit_counts.get(card_id, 0))
+
+
+## The document id of the card whose condition, call or line is being
+## evaluated: the card Card.CurrentContextCard names.
+func get_context_card_id() -> String:
+	return _dispatcher.get_context_card_id() if _dispatcher != null else ""
 
 
 func _is_db_open() -> bool:
@@ -919,6 +1042,7 @@ func _seed_db_from_bundle(project_id: String) -> void:
 
 
 func _finish_dialogue() -> void:
+	_flush_visits()
 	_state = State.IDLE
 	if history_store != null and not _session_start_card_id.is_empty():
 		history_store.save_visited(_session_start_card_id, _session_visited_choices.keys())

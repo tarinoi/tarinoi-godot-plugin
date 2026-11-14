@@ -15,7 +15,7 @@ class_name TarinoiCoreFunctionsScaffold
 
 ## Version of the core set this plugin scaffolds. Matches the version line in
 ## the public core functions document.
-const VERSION := "0.0.1"
+const VERSION := "0.2.0"
 
 ## Identifier of the function collection holding the set: `Fn.tarinoi.*`.
 const COLLECTION := "tarinoi"
@@ -99,14 +99,123 @@ const FUNCTIONS := {
 		"doc": "Returns true if a and b equal each other. Both must be strings. An unset text variable is treated as empty. Use the NOT operator in conditions to negate.",
 		"body": ['return _text(a) == _text(b)'],
 	},
+	"SetFlagTo": {
+		"args": ["flagRef", "value"],
+		"doc": "Set a flag to a value, which must be true or false.",
+		"body": ['_write(flagRef, _flag(value))', 'return null'],
+	},
+	"Min": {
+		"args": ["a", "b"],
+		"doc": "Returns the smaller of a and b.",
+		"body": ['return minf(_number(a), _number(b))'],
+	},
+	"Max": {
+		"args": ["a", "b"],
+		"doc": "Returns the larger of a and b.",
+		"body": ['return maxf(_number(a), _number(b))'],
+	},
+	"Clamp": {
+		"args": ["n", "min_value", "max_value"],
+		"doc": "Returns n, raised to min if it is below it and lowered to max if it is above it.",
+		"body": ['return minf(maxf(_number(n), _number(min_value)), _number(max_value))'],
+	},
+	"Abs": {
+		"args": ["n"],
+		"doc": "Returns n without its sign: 3 for both 3 and -3.",
+		"body": ['return absf(_number(n))'],
+	},
+	"Round": {
+		"args": ["n"],
+		"doc": "Returns n rounded to the nearest whole number. Halves round away from zero: 2.5 becomes 3, -2.5 becomes -3.",
+		"body": ['return _round_half_away(_number(n), 0)'],
+	},
+	"RoundToPlaces": {
+		"args": ["n", "places"],
+		"doc": "Returns n rounded to the given number of decimal places, halves away from zero: RoundToPlaces(2.345, 2) is 2.35.",
+		"body": [
+			'var count := _number(places)',
+			'if count != floorf(count) or count < 0.0:',
+			'\tTarinoiLogger.error("core functions: RoundToPlaces needs a whole number of places, 0 or more, not %s" % _describe(places))',
+			'\treturn 0.0',
+			'return _round_half_away(_number(n), int(count))',
+		],
+	},
+	"Floor": {
+		"args": ["n"],
+		"doc": "Returns n rounded down: 2.7 becomes 2, -2.3 becomes -3.",
+		"body": ['return floorf(_number(n))'],
+	},
+	"Ceiling": {
+		"args": ["n"],
+		"doc": "Returns n rounded up: 2.3 becomes 3, -2.7 becomes -2.",
+		"body": ['return _no_negative_zero(ceilf(_number(n)))'],
+	},
+	"Truncate": {
+		"args": ["n"],
+		"doc": "Returns the whole-number part of n, dropping the fraction: 2.7 becomes 2, -2.7 becomes -2.",
+		"body": ['var x := _number(n)', 'return _no_negative_zero(floorf(x) if x >= 0.0 else ceilf(x))'],
+	},
+	"Random": {
+		"args": [],
+		"doc": "Returns a random number from 0 up to, but not including, 1. Uses the engine's global random number generator; seed it, or swap in your own, as your game needs.",
+		"body": ['return randf()'],
+	},
+	"RandomInteger": {
+		"args": ["min_value", "max_value"],
+		"doc": "Returns a random whole number from min to max, both included: RandomInteger(1, 6) rolls a die.",
+		"body": [
+			'var a := _number(min_value)',
+			'var b := _number(max_value)',
+			'var low := ceilf(minf(a, b))',
+			'var high := floorf(maxf(a, b))',
+			'if high < low:',
+			'\tTarinoiLogger.error("core functions: no whole number lies between %s and %s" % [a, b])',
+			'\treturn 0.0',
+			'return low + floorf(randf() * (high - low + 1.0))',
+		],
+	},
+	"Chance": {
+		"args": ["probability"],
+		"doc": "Returns true with the given probability, from 0 (never) to 1 (always): Chance(0.3) is true 30% of the time.",
+		"body": ['return randf() < _number(probability)'],
+	},
+	"NumberToString": {
+		"args": ["n"],
+		"doc": "Returns n as text, written the same way in every language: 4.5, never 4,5. Whole numbers have no decimals.",
+		"body": ['return Dispatcher.format_number(_number(n))'],
+	},
+	"StringToNumber": {
+		"args": ["s"],
+		"doc": "Returns the number written in s, with a point for decimals: \"4.5\" gives 4.5. Text that is not a number is an error.",
+		"body": [
+			'var text := _text(s).strip_edges()',
+			'if not _is_number_text(text):',
+			'\tTarinoiLogger.error("core functions: not a number: \\"%s\\"" % text)',
+			'\treturn 0.0',
+			'return text.to_float()',
+		],
+	},
+	"CardVisited": {
+		"args": ["card"],
+		"doc": "Returns true if the flow has passed through the card before, in this playthrough. The current visit counts only once the flow leaves the card.",
+		"body": ['return _visit_count(card) > 0'],
+	},
+	"CardVisitCount": {
+		"args": ["card"],
+		"doc": "Returns how many times the flow has passed through the card, in this playthrough. The current visit counts only once the flow leaves the card.",
+		"body": ['return float(_visit_count(card))'],
+	},
 }
 
 ## Author-facing order of the set: setters by type, then comparators by type.
 ## Functions outside the set follow, by name.
 const ORDER := [
-	"SetFlag", "ClearFlag", "ToggleFlag", "SetCounter", "IncrementCounter", "SetText",
+	"SetFlag", "ClearFlag", "ToggleFlag", "SetFlagTo", "SetCounter", "IncrementCounter", "SetText",
 	"FlagIsSet", "NumberEquals", "NumberAtLeast", "NumberGreaterThan", "NumberAtMost",
 	"NumberLessThan", "StringEquals",
+	"Min", "Max", "Clamp", "Abs", "Round", "RoundToPlaces", "Floor", "Ceiling", "Truncate",
+	"Random", "RandomInteger", "Chance", "NumberToString", "StringToNumber",
+	"CardVisited", "CardVisitCount",
 ]
 
 ## The helpers every reference body calls. They turn the loosely typed values
@@ -165,6 +274,63 @@ static func _describe(v: Variant) -> String:
 	if v is VarRef:
 		return "%s = %s" % [str(v), str((v as VarRef).get_value())]
 	return "%s (%s)" % [str(v), type_string(typeof(v))]
+
+
+## Rounds half away from zero to `places` decimals: 2.5 → 3, -2.5 → -3,
+## 2.345 at 2 places → 2.35. The scaled value is first cut to 15 significant
+## digits, so the binary representation of the input doesn't decide a half
+## (2.345 * 100 is 234.49999999999997).
+static func _round_half_away(n: float, places: int) -> float:
+	var factor := pow(10.0, places)
+	var scaled := absf(n) * factor
+	if scaled > 0.0:
+		var digits := 14 - floori(log(scaled) / log(10.0))
+		if digits > 0:
+			scaled = String.num(scaled, digits).to_float()
+	return _no_negative_zero(signf(n) * roundf(scaled) / factor)
+
+
+static func _no_negative_zero(x: float) -> float:
+	return 0.0 if x == 0.0 else x
+
+
+## Whether text is a number as StringToNumber reads it: an optional sign,
+## digits with a point for decimals, an optional exponent.
+static func _is_number_text(text: String) -> bool:
+	var re := RegEx.create_from_string("^[+-]?(\\\\d+(\\\\.\\\\d*)?|\\\\.\\\\d+)([eE][+-]?\\\\d+)?$")
+	return re.search(text) != null
+
+
+# ---------------------------------------------------------------------------
+# Visit counts, for CardVisited and CardVisitCount. They come from the
+# TarinoiRuntime autoload, which counts a visit each time the flow leaves a
+# card; assign visit_source to read them from somewhere else.
+# ---------------------------------------------------------------------------
+
+## An object with get_visit_count(card_id) -> int and get_context_card_id() ->
+## String. The TarinoiRuntime autoload when null.
+var visit_source: Object = null
+
+
+## The visit count of a card argument: Card.<document id> arrives as the id,
+## Card.CurrentContextCard as the card itself.
+func _visit_count(card: Variant) -> int:
+	var source := visit_source
+	if source == null:
+		var tree := Engine.get_main_loop() as SceneTree
+		source = tree.root.get_node_or_null("TarinoiRuntime") if tree != null else null
+	if source == null:
+		TarinoiLogger.error("core functions: no visit counts to read — is the TarinoiRuntime autoload enabled?")
+		return 0
+	var card_id := ""
+	if card is String or card is StringName:
+		card_id = String(card)
+	elif card is Dictionary:
+		card_id = source.get_context_card_id()
+	if card_id.is_empty():
+		TarinoiLogger.error("core functions: not a card: %s" % _describe(card))
+		return 0
+	return source.get_visit_count(card_id)
 """
 
 

@@ -148,7 +148,7 @@ func test_bool_literal_arg_passed() -> void:
 
 func test_int_literal_arg_passed() -> void:
 	_disp.eval_condition("Fn.global.RecordArgs(42, 0)")
-	assert_eq(_fn.last_call_args, [42, 0])
+	assert_eq(_fn.last_call_args, [42.0, 0.0], "numbers are floating point")
 
 func test_string_literal_arg_passed() -> void:
 	_disp.eval_condition('Fn.global.RecordArgs("hello", "world")')
@@ -211,17 +211,19 @@ func test_ls_ref_resolved_to_option_value() -> void:
 	_disp.eval_condition("Fn.global.RecordArgs(Ls.global.thresholds.medium, true)")
 	assert_eq(_fn.last_call_args[0], 3)
 
-func test_ls_ref_missing_key_returns_null() -> void:
+func test_ls_ref_missing_key_skips_the_call() -> void:
 	_disp.set_lists({
 		"global/thresholds": [{"key": "easy", "option_value": 1}]
 	})
-	_disp.eval_condition("Fn.global.RecordArgs(Ls.global.thresholds.nonexistent, true)")
-	assert_null(_fn.last_call_args[0])
+	assert_false(_disp.eval_condition("Fn.global.RecordArgs(Ls.global.thresholds.nonexistent, true)"))
+	assert_eq(_fn.last_call_args, [], "an unresolved argument means the call is not made")
+	assert_push_error_count(1)
 
-func test_ls_ref_missing_list_returns_null() -> void:
+func test_ls_ref_missing_list_skips_the_call() -> void:
 	# No lists seeded — _lists is empty by default
-	_disp.eval_condition("Fn.global.RecordArgs(Ls.global.nosuchlist.key, true)")
-	assert_null(_fn.last_call_args[0])
+	assert_false(_disp.eval_condition("Fn.global.RecordArgs(Ls.global.nosuchlist.key, true)"))
+	assert_eq(_fn.last_call_args, [])
+	assert_push_error_count(1)
 
 
 # ---------------------------------------------------------------------------
@@ -236,9 +238,9 @@ func test_eval_call_returns_fail() -> void:
 	var result: Variant = _disp.eval_call("Fn.global.ReturnFail()")
 	assert_eq(result, "fail")
 
-func test_eval_call_empty_returns_empty_string() -> void:
-	var result: Variant = _disp.eval_call("")
-	assert_eq(result, "")
+func test_eval_call_empty_is_null_and_reported() -> void:
+	assert_null(_disp.eval_call(""))
+	assert_push_error_count(1)
 
 
 # ---------------------------------------------------------------------------
@@ -257,9 +259,9 @@ func test_caching_does_not_change_result() -> void:
 # Return value passthrough
 # ---------------------------------------------------------------------------
 
-func test_fn_return_int_passthrough() -> void:
+func test_fn_return_number_passthrough() -> void:
 	var result: Variant = _disp.eval_call("Fn.global.ReturnArg(7)")
-	assert_eq(result, 7)
+	assert_eq(result, 7.0)
 
 func test_fn_return_string_passthrough() -> void:
 	var result: Variant = _disp.eval_call('Fn.global.ReturnArg("hello")')
@@ -285,7 +287,7 @@ func test_has_call_missing_method() -> void:
 # ---------------------------------------------------------------------------
 
 func test_eval_value_int_literal() -> void:
-	assert_eq(_disp.eval_value("Fn.global.ReturnArg(42)"), 42)
+	assert_eq(_disp.eval_value("Fn.global.ReturnArg(42)"), 42.0)
 
 func test_eval_value_string_literal() -> void:
 	assert_eq(_disp.eval_value('Fn.global.ReturnArg("pass")'), "pass")
@@ -355,16 +357,23 @@ func test_bare_var_condition_combines_with_operators() -> void:
 	assert_true(_disp.eval_condition("Var.player.a || Var.player.b"))
 
 
-func test_bare_var_condition_treats_missing_variable_as_false() -> void:
+func test_bare_var_condition_reads_an_unset_declared_flag_as_false() -> void:
+	_disp.set_variable_types({"player.never_set": "boolean"})
 	assert_false(_disp.eval_condition("Var.player.never_set"))
+	assert_true(_disp.eval_condition("!Var.player.never_set"))
 
 
-func test_bare_var_condition_coerces_non_bool_values() -> void:
-	_vars.set_variable("count", 0)
-	assert_false(_disp.eval_condition("Var.player.count"))
+func test_bare_var_condition_on_an_undeclared_unset_variable_fails_closed() -> void:
+	assert_false(_disp.eval_condition("Var.player.never_set"))
+	assert_false(_disp.eval_condition("!Var.player.never_set"), "not a boolean, so false either way")
+	assert_push_error_count(2)
 
+
+func test_a_condition_that_is_not_a_boolean_fails_closed() -> void:
+	# Conditions are strict: a number is not true or false (§5.1).
 	_vars.set_variable("count", 3)
-	assert_true(_disp.eval_condition("Var.player.count"))
+	assert_false(_disp.eval_condition("Var.player.count"))
+	assert_push_error_count(1)
 
 
 func test_var_ref_still_reaches_functions_unresolved() -> void:
