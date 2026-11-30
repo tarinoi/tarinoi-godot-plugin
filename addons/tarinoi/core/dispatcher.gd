@@ -113,6 +113,25 @@ func eval_call(expr: String) -> Variant:
 	return v
 
 
+## Evaluates an output selector (§5.5). A single call gives the call's result;
+## any other expression is a condition, so true or false. Returns null when it
+## can't be evaluated, or when a condition isn't true or false (reported once).
+func eval_selector(expr: String) -> Variant:
+	var ast: Variant = _ast(expr)
+	if ast == null:
+		return null
+	if ExpressionParser.is_call(ast):
+		return eval_call(expr)
+	var v: Variant = _eval(ast, false)
+	if v is EvalError:
+		_report(expr, "output selector '%s' failed: %s" % [expr, (v as EvalError).message])
+		return null
+	if not v is bool:
+		_report(expr, "output selector '%s' is %s, not true or false" % [expr, _describe(v)])
+		return null
+	return v
+
+
 ## Evaluates any expression and returns its value; null when it fails.
 func eval_value(expr: String) -> Variant:
 	if expr.strip_edges().is_empty():
@@ -134,6 +153,34 @@ func has_call(expr: String) -> bool:
 		return false
 	var impl: Object = _registry.get_fn_impl(ast["collection"])
 	return impl != null and impl.has_method(ast["name"])
+
+
+## True unless the expression calls a function that isn't bound: whether an
+## output selector can route at all. Text that doesn't parse counts as bound,
+## so that evaluating it reports the error.
+func selector_bound(expr: String) -> bool:
+	var parsed: Dictionary = _parse_cached(expr)
+	if not (parsed["error"] as String).is_empty():
+		return true
+	return _calls_bound(parsed["ast"])
+
+
+func _calls_bound(node: Variant) -> bool:
+	if not node is Dictionary:
+		return true
+	match node["type"]:
+		"call":
+			var impl: Object = _registry.get_fn_impl(node["collection"])
+			if impl == null or not impl.has_method(node["name"]):
+				return false
+			for arg: Variant in node["args"]:
+				if not _calls_bound(arg):
+					return false
+		"unary":
+			return _calls_bound(node["operand"])
+		"binary":
+			return _calls_bound(node["left"]) and _calls_bound(node["right"])
+	return true
 
 
 ## True if the whole string is one Fn.* call: what makes a card.data value a

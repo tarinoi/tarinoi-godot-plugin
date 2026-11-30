@@ -34,7 +34,7 @@ FOLLOW_CONNECTIONS  ← classify outgoing connections of the card just left
   │
   ├─ no connections              → IDLE (emit dialogue_ended)
   ├─ named pins (pass/fail/etc.) → output_selector evaluated if present
-  │       ├─ output_selector bound  → follow matching pin (bool: pass/fail)
+  │       ├─ output_selector bound  → follow matching pin (bool or condition: pass/fail)
   │       └─ no selector / unbound  → AWAITING_PIN (emit pin_choice_needed, wait)
   ├─ single default connection   → load target card (loop back to EVALUATING)
   └─ multiple default connections → look-ahead: load all targets, keep "line"
@@ -315,10 +315,11 @@ else:
 ### Output Selector
 
 When a card has named output pins, `output_selector` holds a serialised
-function call expression evaluated by the Dispatcher:
+expression evaluated by the Dispatcher: either a single function call, or a
+condition.
 
 ```gdscript
-var result: Variant = _dispatcher.eval_call(output_selector)
+var result: Variant = _dispatcher.eval_selector(output_selector)  # null if it fails
 var pin_name := _selector_pin(result, named_pins)  # e.g. "pass" or "fail"
 var target_id = named_pins.get(pin_name, "")
 if target_id.is_empty():
@@ -331,6 +332,17 @@ follows the pin `pass` (else `true`), and `false` follows `fail` (else
 `false`). Names match exactly. Only a real `bool` takes the shorthand; the
 string `"true"` names the pin `true`. The rule is the one in Writing Your Own
 §5.5, shared with every Tarinoi playback.
+
+Any selector that isn't a single call is a condition, evaluated like an input
+pin's (short-circuiting `&&` and `||`), and takes the same shorthand: `true`
+follows `pass` (else `true`), `false` follows `fail` (else `false`). Unlike an
+input pin's condition, a selector that fails or isn't `true` or `false` is
+never treated as false: `eval_selector` returns null and the dialogue stops
+with `dialogue_error`, as for a pin that doesn't exist.
+
+Before evaluating, `selector_bound()` checks that every function the selector
+calls is bound. If one isn't, nothing runs and the runtime asks for the pin
+(`AWAITING_PIN`), the developer-tooling fallback.
 
 ### No Outputs / Empty Connections
 

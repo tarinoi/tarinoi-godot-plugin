@@ -804,6 +804,52 @@ func test_string_true_is_a_pin_name_not_a_boolean() -> void:
 	assert_eq(_errors.size(), 1, "only a real boolean takes the pass/fail shorthand")
 
 
+func test_condition_selector_true_follows_the_pass_pin() -> void:
+	_configure()
+	var spy := _bind_spy()
+	_boolean_fork("Fn.g.True() && !Fn.g.False()", ["pass>>p", "fail>>f"])
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_last_line()["line"], "At p")
+	assert_eq(spy.calls, ["True", "False"])
+
+
+func test_condition_selector_false_follows_the_fail_pin_and_short_circuits() -> void:
+	_configure()
+	var spy := _bind_spy()
+	_boolean_fork("Fn.g.False() && Fn.g.Effect()", ["true>>t", "false>>x"])
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_last_line()["line"], "At x")
+	assert_eq(spy.calls, ["False"], "&& never reaches Effect, so it doesn't run")
+
+
+func test_condition_selector_calling_an_unbound_function_asks_for_the_pin() -> void:
+	_configure()
+	var spy := _bind_spy()
+	_boolean_fork("Fn.g.True() && Fn.nope.Check()", ["pass>>p", "fail>>f"])
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_runtime.get_state(), "AWAITING_PIN")
+	assert_eq(spy.calls, [], "nothing runs until every call is bound")
+	assert_push_error_count(1)
+
+
+func test_condition_selector_that_is_not_boolean_is_an_error() -> void:
+	_configure()
+	_bind_spy()
+	_boolean_fork("Fn.g.False() || Fn.g.PickPin()", ["pass>>p", "fail>>f"])
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_errors.size(), 1, "not routed to fail: a broken selector stops the dialogue")
+	assert_eq(_lines.size(), 0)
+	assert_push_error_count(1)
+
+
 func test_named_pins_with_no_selector_ask_for_the_pin() -> void:
 	_configure()
 	var card := _card("blank")

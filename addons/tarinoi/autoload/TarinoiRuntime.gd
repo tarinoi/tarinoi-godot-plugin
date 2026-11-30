@@ -461,12 +461,17 @@ func _follow_connections(card: Dictionary, card_id: String, collection_id: Strin
 		var output_selector: String = _str(card.get("output_selector", ""))
 		if not output_selector.is_empty() and "$" in output_selector:
 			TarinoiLogger.warn("TarinoiRuntime: unfilled template in output_selector '%s' [card:%s] — falling back to manual pin" % [output_selector, card_id])
-		elif not output_selector.is_empty() and _dispatcher != null and _dispatcher.has_call(output_selector):
+		elif not output_selector.is_empty() and _dispatcher != null and _dispatcher.selector_bound(output_selector):
+			# A single call names the pin; any other selector is a condition (§5.5).
 			TarinoiLogger.debug("output_selector '%s' [card:%s]" % [output_selector, card_id])
-			var result: Variant = _dispatcher.eval_call(output_selector)
+			var result: Variant = _dispatcher.eval_selector(output_selector)
 			var pin_name := _selector_pin(result, named_pins)
 			TarinoiLogger.debug("  output_selector → %s → '%s'" % [str(result), pin_name])
 			var target_id: String = _str(named_pins.get(pin_name, ""))
+			if result == null:
+				_pending_system_lines.clear()
+				dialogue_error.emit("Output selector on card %s could not be evaluated: '%s'" % [card_id, output_selector])
+				return
 			if target_id.is_empty():
 				_pending_system_lines.clear()
 				dialogue_error.emit("Switch mismatch on card %s: selector returned '%s'; pins available: %s" % [card_id, str(result), ", ".join(named_pins.keys())])
@@ -495,7 +500,7 @@ func _follow_connections(card: Dictionary, card_id: String, collection_id: Strin
 			await _load_and_process_card(collection_id, target_id)
 			return
 		elif not output_selector.is_empty():
-			TarinoiLogger.error("TarinoiRuntime: output_selector '%s' function not bound — falling back to manual pin" % output_selector)
+			TarinoiLogger.error("TarinoiRuntime: output_selector '%s' calls a function that is not bound — falling back to manual pin" % output_selector)
 		# No output_selector or function not bound — developer tooling fallback.
 		_current_card_data = {"card": card, "card_id": card_id, "collection_id": collection_id}
 		_state = State.AWAITING_PIN
