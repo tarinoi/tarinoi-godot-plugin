@@ -410,6 +410,18 @@ func _process_blank(card: Dictionary, card_id: String, collection_id: String) ->
 	await _follow_connections(card, card_id, collection_id)
 
 
+## The pin an output selector's result names, or "" if none. A boolean is the
+## pass/fail shorthand: true takes "pass", else "true"; false takes "fail", else
+## "false". Any other result names the pin of that exact name.
+static func _selector_pin(result: Variant, named_pins: Dictionary) -> String:
+	if typeof(result) == TYPE_BOOL:
+		for pin_name in (["pass", "true"] if result else ["fail", "false"]):
+			if named_pins.has(pin_name):
+				return pin_name
+		return ""
+	return str(result)
+
+
 # Called after user input (advance/select_choice) AND for transparent cards (blank/start/jump).
 # Decision tree: named pins + output_selector → auto-route; named pins, no selector → AWAITING_PIN;
 # single default → follow directly; multiple defaults → look-ahead and emit choices_ready.
@@ -451,12 +463,13 @@ func _follow_connections(card: Dictionary, card_id: String, collection_id: Strin
 			TarinoiLogger.warn("TarinoiRuntime: unfilled template in output_selector '%s' [card:%s] — falling back to manual pin" % [output_selector, card_id])
 		elif not output_selector.is_empty() and _dispatcher != null and _dispatcher.has_call(output_selector):
 			TarinoiLogger.debug("output_selector '%s' [card:%s]" % [output_selector, card_id])
-			var pin_name := str(_dispatcher.eval_call(output_selector))
-			TarinoiLogger.debug("  output_selector → '%s'" % pin_name)
+			var result: Variant = _dispatcher.eval_call(output_selector)
+			var pin_name := _selector_pin(result, named_pins)
+			TarinoiLogger.debug("  output_selector → %s → '%s'" % [str(result), pin_name])
 			var target_id: String = _str(named_pins.get(pin_name, ""))
 			if target_id.is_empty():
 				_pending_system_lines.clear()
-				dialogue_error.emit("Switch mismatch on card %s: selector returned '%s'" % [card_id, pin_name])
+				dialogue_error.emit("Switch mismatch on card %s: selector returned '%s'; pins available: %s" % [card_id, str(result), ", ".join(named_pins.keys())])
 				return
 			# If the function queued system lines, present the first as an interstitial
 			# NPC line; the player advances through it to reach the target card.

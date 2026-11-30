@@ -732,6 +732,78 @@ func test_selector_returning_an_unknown_pin_stalls() -> void:
 	assert_eq(_lines.size(), 0)
 
 
+func _boolean_fork(selector: String, connections: Array) -> void:
+	var card := _card("blank")
+	card["output_selector"] = selector
+	card["connections"] = connections
+	_fake.add("c1", card)
+	for target in ["p", "f", "t", "x"]:
+		_fake.add(target, _to(_line("At " + target), ["flow:end"]))
+
+
+func test_true_selector_follows_the_pass_pin() -> void:
+	_configure()
+	var spy := _bind_spy()
+	_boolean_fork("Fn.g.True()", ["pass>>p", "fail>>f"])
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_last_line()["line"], "At p")
+	assert_eq(spy.calls, ["True"], "the selector runs once")
+
+
+func test_false_selector_follows_the_fail_pin() -> void:
+	_configure()
+	_bind_spy()
+	_boolean_fork("Fn.g.False()", ["pass>>p", "fail>>f"])
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_last_line()["line"], "At f")
+
+
+func test_boolean_selector_falls_back_to_true_and_false_pins() -> void:
+	_configure()
+	_bind_spy()
+	_boolean_fork("Fn.g.False()", ["true>>t", "false>>x"])
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_last_line()["line"], "At x")
+
+
+func test_boolean_selector_prefers_pass_over_true() -> void:
+	_configure()
+	_bind_spy()
+	_boolean_fork("Fn.g.True()", ["true>>t", "pass>>p", "fail>>f"])
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_last_line()["line"], "At p")
+
+
+func test_boolean_selector_matches_pin_names_exactly() -> void:
+	_configure()
+	_bind_spy()
+	_boolean_fork("Fn.g.True()", ["Pass>>p", "fail>>f"])
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_errors.size(), 1)
+	assert_eq(_lines.size(), 0)
+
+
+func test_string_true_is_a_pin_name_not_a_boolean() -> void:
+	_configure()
+	var spy := _bind_spy()
+	spy.pin_to_return = "true"
+	_boolean_fork("Fn.g.PickPin()", ["pass>>p", "fail>>f"])
+
+	_runtime.start_dialogue("col1", "c1")
+
+	assert_eq(_errors.size(), 1, "only a real boolean takes the pass/fail shorthand")
+
+
 func test_named_pins_with_no_selector_ask_for_the_pin() -> void:
 	_configure()
 	var card := _card("blank")

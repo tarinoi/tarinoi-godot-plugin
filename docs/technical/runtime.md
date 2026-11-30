@@ -34,7 +34,7 @@ FOLLOW_CONNECTIONS  ← classify outgoing connections of the card just left
   │
   ├─ no connections              → IDLE (emit dialogue_ended)
   ├─ named pins (pass/fail/etc.) → output_selector evaluated if present
-  │       ├─ output_selector bound  → follow matching pin
+  │       ├─ output_selector bound  → follow matching pin (bool: pass/fail)
   │       └─ no selector / unbound  → AWAITING_PIN (emit pin_choice_needed, wait)
   ├─ single default connection   → load target card (loop back to EVALUATING)
   └─ multiple default connections → look-ahead: load all targets, keep "line"
@@ -318,12 +318,19 @@ When a card has named output pins, `output_selector` holds a serialised
 function call expression evaluated by the Dispatcher:
 
 ```gdscript
-var pin_name: String = _dispatcher.eval_call(ast)  # e.g. "pass" or "fail"
-var target_id = named_pins[pin_name]
+var result: Variant = _dispatcher.eval_call(output_selector)
+var pin_name := _selector_pin(result, named_pins)  # e.g. "pass" or "fail"
+var target_id = named_pins.get(pin_name, "")
 if target_id.is_empty():
-    emit_signal("dialogue_error", "Switch mismatch on card %s" % card_id)
+    dialogue_error.emit("Switch mismatch on card %s: ..." % card_id)
     return
 ```
+
+The selector returns a pin name, or a boolean as a pass/fail shorthand: `true`
+follows the pin `pass` (else `true`), and `false` follows `fail` (else
+`false`). Names match exactly. Only a real `bool` takes the shorthand; the
+string `"true"` names the pin `true`. The rule is the one in Writing Your Own
+§5.5, shared with every Tarinoi playback.
 
 ### No Outputs / Empty Connections
 
