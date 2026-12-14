@@ -2,7 +2,7 @@
 #
 # Builds a distributable zip of the Tarinoi Godot plugin.
 #
-#   tools/make_release_zip.sh            → addons only (for manual install / AssetLib)
+#   tools/make_release_zip.sh            → addons and the user guide (for manual install / AssetLib)
 #   tools/make_release_zip.sh --full     → the whole project, tests and docs included
 #
 # The file list comes from `git ls-files`, so anything gitignored — .godot/,
@@ -54,7 +54,8 @@ fi
 # "." in full mode rather than an empty array: bash 3.2, which is what macOS
 # ships, treats an unset empty array as an unbound variable under `set -u`.
 if [[ "$MODE" == "addons" ]]; then
-    PATHSPEC=(addons README.md LICENSE.md CHANGELOG.md)
+    # docs/*.md is the user guide snapshot; docs/technical/ stays out.
+    PATHSPEC=(addons README.md LICENSE.md CHANGELOG.md ':(glob)docs/*.md')
 else
     PATHSPEC=(.)
 fi
