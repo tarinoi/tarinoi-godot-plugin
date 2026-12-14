@@ -470,11 +470,11 @@ func _follow_connections(card: Dictionary, card_id: String, collection_id: Strin
 			var target_id: String = _str(named_pins.get(pin_name, ""))
 			if result == null:
 				_pending_system_lines.clear()
-				dialogue_error.emit("Output selector on card %s could not be evaluated: '%s'" % [card_id, output_selector])
+				dialogue_error.emit("Card '%s' has an output selector that could not be evaluated: '%s'." % [card_id, output_selector])
 				return
 			if target_id.is_empty():
 				_pending_system_lines.clear()
-				dialogue_error.emit("Switch mismatch on card %s: selector returned '%s'; pins available: %s" % [card_id, str(result), ", ".join(named_pins.keys())])
+				dialogue_error.emit("Card '%s' has no pin for '%s', which its output selector returned. Pins available: %s." % [card_id, str(result), ", ".join(named_pins.keys())])
 				return
 			# If the function queued system lines, present the first as an interstitial
 			# NPC line; the player advances through it to reach the target card.
