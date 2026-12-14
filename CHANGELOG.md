@@ -9,10 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.3.0] - unreleased
 
-Needs Tarinoi with the November 2026 expression changes. Data format stays
-`2.0.0`.
+For Tarinoi 0.9.15. Data format stays `2.0.0`.
 
 ### Added
+- **Pass/fail output selectors.** An output selector that returns `true`
+  follows the pin named `pass` (or `true`), and `false` follows `fail` (or
+  `false`). A selector can also be a condition, built as an input pin's is. A
+  string still names its pin exactly. A result with no wired pin to follow is
+  an error that ends the dialogue.
 - **Values in lines.** `{{ … }}` in a line's text is filled in when the line
   is shown: variables, list options, entities and entity fields, calls to pure
   functions, operators, and `||` / `??` fallbacks. `line` in the line data is
@@ -37,6 +41,8 @@ Needs Tarinoi with the November 2026 expression changes. Data format stays
   and `CardVisitCount`. An existing `tarinoi_core_functions.gd` is yours and is
   not overwritten: Validate Bindings reports it as out of date; delete it and
   regenerate to get the new set, or merge by hand.
+- The user guide for this version ships with the plugin, in `docs/`.
+- Tested on Godot 4.8.
 
 ### Changed
 - **Conditions fail closed.** A condition that doesn't parse, fails to
@@ -50,6 +56,13 @@ Needs Tarinoi with the November 2026 expression changes. Data format stays
 - A reference that doesn't resolve (a missing list option, an unbound
   collection) now skips the call it is an argument of, instead of passing null.
 - Number literals reach functions as floats.
+- Output selector errors are worded as in the Unity and Unreal plugins: they
+  name the card, and for a missing pin, the value returned and the pins there
+  are.
+
+### Fixed
+- A function call holding an unfilled template placeholder (`$`) was skipped
+  silently. It is now reported.
 
 ## [0.2.0] - 2026-09-28
 
